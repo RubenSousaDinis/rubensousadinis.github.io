@@ -23,15 +23,29 @@ Its first project is jobs-rag: a search engine over open roles on Ashby job boar
 
 The shape comes from a rule in Claude Code: only the main session can start other agents. If the CTO is going to hand a brief to the backend engineer, the CTO has to be a main session. Same for the CPO and the designer. So each leader is its own session, and the leaders never call each other.
 
-They talk through GitHub instead. The CPO writes a PRD and an issue and labels it `ready-for-build`. The CTO plans it, briefs an engineer, reviews the PR and merges it, then labels the issue `needs-acceptance`. The CPO walks through the feature as a user would and either labels it `shipped` or sends it back with the criterion that failed. The CMO picks up from `shipped`. Labels and issues outlive any session, I can read them from my phone, and nobody has to remember anything.
+They talk through GitHub instead. The CPO writes a PRD and an issue and labels it `ready-for-build`. The CTO cuts it into small PRs that each go through every layer, briefs an engineer per PR, reviews the PR and merges it, then labels the issue `needs-acceptance`. The CPO walks through the feature as a user would and either labels it `shipped` or sends it back with the criterion that failed. The CMO picks up from `shipped`. Labels and issues outlive any session, I can read them from my phone, and nobody has to remember anything.
 
 The CPO and CMO weren't there at the start. I added them after the first eight PRs, once it was obvious that the CTO was making product calls and nobody owned the launch.
+
+## Grilled before anything gets built
+
+The most expensive mistake is building the wrong thing, so the CPO doesn't start with a PRD. It starts by grilling me: rounds of questions, each with its recommended answer, until nothing is silently assumed. On a test repo whose whole description was "a tiny command-line pomodoro timer in TypeScript", its first message was:
+
+> - **Who it's for:** developers who live in the terminal and don't want a GUI app or a browser tab for focus timing. Yes?
+> - **How they cope today:** phone timers, GUI apps, or `sleep 1500 && say done`. I'll check this in the evidence step. Yes?
+> - **Smallest version:** `pomodoro start` runs 25 minutes, shows a countdown, then rings. Yes?
+>
+> Answer what you can; anything you skip, I'll take my recommendation.
+
+Then it does the research, lays out three to five options (one of them is always to test the idea without building it), and recommends one. Options I reject go into `.out-of-scope/`, so nobody proposes them again without new evidence.
+
+I didn't invent these working methods. They come from [Matt Pocock's skills](https://github.com/mattpocock/skills): grilling first, PRs that slice through every layer and fit in one fresh context, test-first engineers, and a two-axis code review. The factory owns the roles, the hand-offs, the evidence bar and the pushback. His skills decide how each role does its job. Some of them are deliberately gated so that only a human can start them, like `/triage` and `/retro`. Those stay gated, and the leaders ask me to run them when it's time.
 
 ## Two bars, on purpose
 
 Agents write confident summaries whether or not the code works. So nothing merges on a claim, and there are two separate bars.
 
-The CTO merges on evidence that **the code works**: the commands it re-ran and their output, a real run against real data, tests that fail when the code is broken on purpose. The CPO accepts on evidence that **a user can do the job**: the flow from the PRD, walked through the real interface. For a web app that's a browser at phone and desktop widths.
+The CTO merges on evidence that **the code works**: the commands it re-ran and their output, a real run against real data, tests that fail when the code is broken on purpose. Two fresh sub-agents review each PR, one against the repo's standards and one against the spec, so the CTO reads two reports instead of the whole diff. The CPO accepts on evidence that **a user can do the job**: the flow from the PRD, walked through the real interface. For a web app that's a browser at phone and desktop widths.
 
 Code can pass the first bar and fail the second, and both happened.
 
@@ -64,23 +78,48 @@ So the fixes all cut context:
 - After two finished units of work, a leader writes its state to `docs/company/state/<role>.md` and asks me to `/clear`. Then it continues from that short file instead of a huge context.
 - `factory-usage` shows where a project's tokens went, by model, role and session.
 
+The biggest change came later. The CTO I talk to no longer builds anything in our chat. When there's unblocked work, it starts `factory-run` in the background. That runs fresh, non-interactive sessions of the same CTO, one per batch. Each run takes the open PRs and the unblocked issues, briefs engineers in parallel, reviews, merges, updates the state file and exits. The next one starts with an empty context. Between runs, a plain `gh` check decides whether there's work, so checking costs no tokens. The runs stop when there's nothing left, at a usage limit, after two runs in a row without a merge, or after 20 runs.
+
+It also means the work never waits for me. A question for me becomes a `ceo-decision` issue and the runs carry on with everything else. A watcher that also costs no tokens, `factory-watch`, wakes the chat CTO so it can tell me on my phone.
+
+The CTO guards the budget, too. After a restart with four issues open, it refused to start the build runs again:
+
+> **Claim:** they'd burn tokens with nothing to show. **Evidence:** the 4 open issues all wait on the embedding run (about 5 days left) or on your labels (*measured*: the issue bodies and the build log). **Confidence:** high. A new issue ready to build would change my mind. OK?
+
+Since then, any wait like that becomes its own blocking issue, so the check for work agrees with the CTO.
+
 ## What stays with me
 
 Agents never publish, post, create accounts, upgrade a plan or spend money. They escalate with a recommendation, and I decide.
 
 During the deploy, the CTO created the Vercel project, and on the Hobby plan Vercel's default protection leaves the production domain public. The address answered 200 for about four minutes before it was locked down. That build had no secrets in it and its pages were `noindex`, so nothing leaked. The lesson went in the log: curl the production address right after any project is created.
 
-I also asked for less chatter. Leaders now write to me in four short parts: **Needs you** (numbered questions, each with a recommendation), **Done**, **Why** (only for choices I might disagree with), and **Next**. Commands and logs stay in the PRs. I run all three leaders on my Mac with Remote Control turned on, so I can answer them from my phone.
+I also asked for less chatter. Leaders now write to me in four short parts: **Needs you** (numbered questions, each with a recommendation), **Done**, **Why** (only for choices I might disagree with), and **Next**. Commands and logs stay in the PRs. A real one from the jobs-rag CTO:
+
+> **Needs you:**
+> 1. The example match anyone can see: about $0.08 a day and about 1 day to build. I recommend yes. Yes?
+> 2. The deployment session. The real crawl must start by 2027-01-04. This week?
+>
+> **Done:** Merged the screen side of the cited sentence and CV/Job pairs. It passed review on the first try, and I checked the 360 px dark-mode screenshot myself. 4 feature PRs merged today, $0.37 of API spend.
+>
+> **Next:** With your yes on 1, I brief the example match.
+
+`factory-up` opens all three leaders on my Mac with Remote Control turned on, so I answer them from my phone.
 
 ## Try it
 
-It's a Claude Code plugin:
+It's a Claude Code plugin, and it uses Matt's skills, so install both:
 
 ```bash
+claude plugin marketplace add mattpocock/skills
+claude plugin install mattpocock-skills@mattpocock
+
 claude plugin marketplace add RubenSousaDinis/software-factory
 claude plugin install software-factory@software-factory
 ```
 
-In a repo, run `/factory-init`. It asks four questions (who merges, money, lessons, the one-line pitch), writes a `CLAUDE.md` with the company rules, sets up the product, marketing and company docs, and creates the GitHub labels. Then start a leader with `claude --agent software-factory:cpo` and pitch it your idea. It will brainstorm three to five options with you before anyone writes a line of code.
+In a repo with a GitHub remote, run `/factory-init`. It asks five questions (the one-line pitch, who merges, money, the goal, lessons), writes a `CLAUDE.md` with the company rules, sets up the product, marketing and company docs, and creates the GitHub labels. Then run `factory-up`, or start just the CPO with `claude --agent software-factory:cpo`, and let it grill you. There's nothing to build until there's a first PRD.
+
+When the factory gets in your way, run `/factory-feedback` with one line about what went wrong. It drafts an issue with the evidence, strips secrets and private project details, and files it on the plugin's repo only if you say yes.
 
 If I had to keep one piece of it, I'd keep the log. Every PR, rejection and dollar gets written down, so when something goes wrong you can find the brief that caused it and write a better one next time.
