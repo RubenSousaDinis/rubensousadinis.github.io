@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Rúben Sousa Dinis — Writing</title>
+    <link>https://rubensousadinis.github.io/blog/</link>
+    <description>Notes on building software, mostly with AI agents.</description>
+    <language>en</language>
+    <item>
+      <title>A software company with one human in it</title>
+      <link>https://rubensousadinis.github.io/blog/software-factory/</link>
+      <guid>https://rubensousadinis.github.io/blog/software-factory/</guid>
+      <pubDate>Tue, 15 Dec 2026 00:00:00 GMT</pubDate>
+      <description>I run a team of seven Claude Code agents as a company: a CPO, a CTO, a CMO, a designer and three engineers. What the structure is, what broke, and what it cost.</description>
+    </item>
+  </channel>
+</rss>
