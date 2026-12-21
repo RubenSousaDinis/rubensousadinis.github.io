@@ -1,0 +1,176 @@
+1:"$Sreact.fragment"
+7:I[40599,["/_next/static/chunks/17_b-o1cfmrhx.js","/_next/static/chunks/0ow1rukidgppl.js"],"OutletBoundary"]
+8:"$Sreact.suspense"
+2:T4a09,<p><a href="/blog/software-factory">Last week</a> I wrote about the company: seven Claude Code agents with me as the CEO. This post is about what it built.</p>
+<p>jobs-rag is a search engine over open jobs at companies that hire through Ashby. You describe a job in plain words, or paste your CV, and every match comes back with its reasons quoted from the ad. I didn't write the code. In nine days the agents merged 151 pull requests, and it launches on 15 January.</p>
+<p>Below: what it does, how it's put together, four pieces of code I think are worth stealing, the numbers that lost, and how to fork it and point it at your own companies.</p>
+<h2 id="what-it-does">What it does</h2>
+<p>Two things.</p>
+<p><strong>Search in plain words.</strong> Type "remote staff backend in the EU, €120k+". A small model turns that into filter chips (workplace, region, salary floor, seniority, function, how recent) that you can edit. A hybrid search returns one card per job, with the matching passages marked and a link to the Ashby apply page. Editing a chip never calls a model.</p>
+<p><strong>Match your CV.</strong> Paste it, or pick a PDF, which is read into text in your browser and never uploaded as a file. You get up to 8 jobs, each with a verdict and 2 to 4 reasons. Each reason pairs a fact from your CV with a requirement from the ad, and the requirement is a quote you can tap to see in the ad.</p>
+<p>No chat, no accounts, no alerts. If the results are wrong, you edit the chips.</p>
+<p>I'm building it for three reasons. I wanted a RAG product that is live, measured and public (my last one had 583 chunks and one user). I'm reapplying to Ashby from 26 January and wanted to show them something real built on their public API. And the repo is a course: every PR ships a lesson on the RAG concept it built, and there are more than 40 so far.</p>
+<h2 id="who-built-it">Who built it</h2>
+<p>The short version of last week's post: a CPO decides what gets built, a CTO decides how, and engineers do one pull request each in their own git worktree. The CTO merges only on evidence: commands it re-ran, screenshots, eval rows, and <strong>break-it tests</strong>, where it deletes the line a PR is about and checks that a test goes red.</p>
+<p>Some numbers from nine days, from <code>gh</code> and the CTO's log:</p>
+<ul>
+<li><strong>151 merged PRs</strong>, 12 to 20 December. 28 of them are the leaders' own state and log updates. The busiest days had 32 merges each.</li>
+<li><strong>Review rounds</strong>, for the 43 PRs where the log records them: 17 merged on the first round, 23 needed a second, one a third, and two were rejected once before they merged.</li>
+<li><strong>A typical engineer PR</strong> takes 50 to 110 tool calls, 15 to 25 minutes and 100k to 250k tokens.</li>
+</ul>
+<p>The reasons PRs got sent back are the useful part. A crawler where a board that died kept its ETag and could stay empty forever. A rate-limit refund whose two conditions could be deleted without any test noticing. A public eval number that didn't say it was a floor. And an engineer who squashed its commits with <code>git reset --soft</code> after <code>main</code> had moved, which quietly undid another merged PR. A <code>git diff --stat</code> caught that one.</p>
+<p>The CTO logs its own mistakes too. My favourite: a break-it loop that ran zero tests, because zsh doesn't split <code>$T</code> into words. It noticed because the count said 0 of 0. Its note to itself after another one, where it wrote that the screenshots matched before opening any: <em>"Look first, write second."</em></p>
+<h2 id="the-architecture">The architecture</h2>
+<pre><code>Ashby public job boards (3,568 boards)
+   │  daily crawl: fetch, diff, delete what was unlisted
+   ▼
+chunk by heading (median ~1,000 characters, repeats the previous paragraph)
+   │
+   ▼
+Voyage voyage-4 embeddings (512 dimensions, stored cut to 256)
+   │
+   ▼
+Postgres + pgvector, on my own hardware
+   │  a small search service is the only way in
+   ▼
+Next.js on Vercel ── Haiku: query → filters, CV → search profile
+                  └─ Opus: the match answer, with citations
+</code></pre>
+<p>After the first full crawl: <strong>57,536 jobs and 486,137 chunks</strong>, all embedded, 2.5 GB on disk.</p>
+<p>Everything has to be free, and that decided the shape. Neon's free tier is 1 GB and the corpus is 2.5 GB, so the database runs on hardware I already own, behind a search service. The app on Vercel only talks to that service. Nobody signs in, so there are rate limits per address and for the whole site, and every model call goes through a ledger with hard caps: <strong>$2 a day, $40 a month</strong>.</p>
+<h2 id="four-pieces-worth-stealing">Four pieces worth stealing</h2>
+<p>Each one is a short excerpt from <code>main</code>, with the PR that built it and its lesson.</p>
+<h3 id="1-hybrid-search-fuse-by-rank-not-by-score">1. Hybrid search: fuse by rank, not by score</h3>
+<p>Vector search gives you cosine distances, where lower is better. Postgres full-text search gives you <code>ts_rank_cd</code> scores, where higher is better and there's no ceiling. You can't add those two numbers, so don't. Use only each chunk's rank in each list: its score is the sum of 1 / (60 + rank) over the lists it appears in.</p>
+<pre><code class="language-ts">// src/lib/rag/fuse.ts
+export const RRF_K = 60;
+
+export function rrf&#x3C;T extends { id: number | string }>(lists: readonly (readonly T[])[], k = RRF_K): Fused&#x3C;T>[] {
+  const byId = new Map&#x3C;number | string, Fused&#x3C;T>>();
+  lists.forEach((list, l) => {
+    list.forEach((item, i) => {
+      let entry = byId.get(item.id);
+      if (!entry) {
+        entry = { item, score: 0, ranks: lists.map(() => null) };
+        byId.set(item.id, entry);
+      }
+      entry.ranks[l] = i + 1;
+      entry.score += 1 / (k + i + 1);
+    });
+  });
+  // ...then sort by score, with ties broken by the best single rank, then the id
+</code></pre>
+<p>A chunk ranked 3rd by both searches beats one ranked 1st by one search and missing from the other. Two different kinds of search agreeing is worth more than one strong opinion.</p>
+<p>The less obvious part: both sides take 200 chunks before fusing. You retrieve chunks but you show jobs, so the fused chunks are grouped by job (best chunk wins) and only then cut to 20 cards. Cut early and one long ad eats all your slots. The same function fuses the three searches behind a CV match. A third list was added later for rare words: "backend engineer ruby remote" used to return no Ruby job, because "ruby" was drowned out by the common words around it.
+<a href="https://github.com/RubenSousaDinis/jobs-rag/pull/17">PR 5</a> · lessons 05 and 06</p>
+<h3 id="2-a-cv-match-that-cites-a-sentence-not-a-page">2. A CV match that cites a sentence, not a page</h3>
+<p>The match sends Opus one <code>search_result</code> block per job, with citations turned on, and the CV after them. Block 0 is a facts line the site writes (title, company, location, pay). Every block after that is one sentence of the employer's ad. So when the model cites, it can only cite a sentence, and the page highlights exactly that sentence.</p>
+<pre><code class="language-ts">// src/lib/llm/match/answer-request.ts
+/** One job as a search result: the facts first (block 0), then the ad's sentences (blocks 1..n). */
+export function searchResultFor(job: MatchJob): SearchResultBlock {
+  return {
+    type: "search_result",
+    source: jobSource(job.card.jobId),
+    title: resultTitle(job),
+    content: sentBlocks(job).map((b) => ({ type: "text" as const, text: b.text })),
+    citations: { enabled: true },
+  };
+}
+</code></pre>
+<p>Each reason is written as "CV: one fact from the CV. Job: the requirement it meets", with the ad cited after "Job:". The parser treats the whole answer as untrusted. A section for a job that wasn't sent is dropped. A citation whose index or source doesn't match is dropped. A citation of block 0 is labelled as the site's words, never the employer's.</p>
+<p>Moving from passage citations to sentence citations cut the median cited text from 673–927 characters to 109–151, on five synthetic CVs, at about $0.07 a match.
+<a href="https://github.com/RubenSousaDinis/jobs-rag/pull/38">PR 10a</a>, <a href="https://github.com/RubenSousaDinis/jobs-rag/pull/78">PR 10h</a> · lessons 10h and 11</p>
+<h3 id="3-an-eval-with-three-numbers-and-rows-nobody-edits">3. An eval with three numbers and rows nobody edits</h3>
+<p>Every retrieval change is scored by <code>pnpm eval</code> against a gold set: each query lists the job ids that are right answers. Scoring is a pure function of the ranked cards:</p>
+<pre><code class="language-ts">// eval/score.ts, scoreQuery
+  const ranks = q.answers.map(rankOf);
+  const found = ranks.filter((r) => r !== null &#x26;&#x26; r &#x3C;= k).length;
+  const first = cards.findIndex((card) => card.some((id) => q.answers.includes(id)));
+  return {
+    recall: q.answers.length === 0 ? 0 : found / q.answers.length,
+    hit: found > 0,
+    reciprocalRank: first === -1 ? 0 : 1 / (first + 1),
+    // ...plus the ranks themselves, for the report
+  };
+</code></pre>
+<p>Three numbers, because each one hides something the others show. Recall@10 is the share of all right answers in the top 10. Hit@10 is the share of queries with at least one, which is forgiving. MRR rewards a right answer at rank 1 over rank 5. A query with no answers throws instead of scoring 0, because a 0 reads like the search failed when it's the gold file that's wrong.</p>
+<p>Every saved run is a row in <code>docs/eval-results.md</code> and on a public <code>/eval</code> page, and rows are never edited.
+<a href="https://github.com/RubenSousaDinis/jobs-rag/pull/25">PR 6a</a> · lesson 07</p>
+<h3 id="4-put-the-timeout-around-the-step-not-the-call">4. Put the timeout around the step, not the call</h3>
+<p>A timeout on the Voyage request isn't a timeout on the step that contains it. Embedding a query also reads and writes a cache row in Postgres, and either can wait on a lock. So the search puts one deadline around the whole step, combined with the caller's abort:</p>
+<pre><code class="language-ts">// src/lib/rag/search.ts
+  const embedStepSignal = () => {
+    const deadline = AbortSignal.timeout(QUERY_EMBED_TIMEOUT_MS);
+    return deps.signal ? AbortSignal.any([deps.signal, deadline]) : deadline;
+  };
+</code></pre>
+<p>and every await in the step races it, so it stops waiting even on work that ignores the signal:</p>
+<pre><code class="language-ts">// src/lib/rag/query-cache.ts
+function untilAborted&#x3C;T>(work: Promise&#x3C;T>, signal: AbortSignal | undefined): Promise&#x3C;T> {
+  if (!signal) return work;
+  return new Promise&#x3C;T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+</code></pre>
+<p>The cache read is cancelled in Postgres, not just abandoned, so it doesn't hold a connection the rest of the search needs. The write only gets waited on while there's time left, because a late write costs one future cache miss and nothing else. It merged on the first round, and five break-its each turned one to four tests red.
+<a href="https://github.com/RubenSousaDinis/jobs-rag/pull/186">PR 5s</a> · lesson 5s</p>
+<h2 id="the-numbers-including-what-lost">The numbers, including what lost</h2>
+<p><strong>On a synthetic corpus</strong> (199 jobs at 20 invented companies, 30 queries, no keys needed): recall@10 96.5%, MRR 0.904. That looks better than reality, because the corpus is ours and clean.</p>
+<p><strong>On real ads</strong>, I froze 179 boards (4,190 jobs) and graded the cards myself: 71 grades so far. The first real row: <strong>the right job in the top 5 for 49.3% of answers, at least one right job in the top 5 for 80% of questions, MRR 0.741.</strong> The 49.3% is a floor: 22 of the 71 cards aren't graded yet, and if they were all right it would be 78.7%.</p>
+<p><strong>Speed</strong>, on the full corpus: a plain search takes 327 ms at the median and 688 ms at p95. A CV match takes 11 to 21 seconds and costs $0.05 to $0.09.</p>
+<p>What lost, kept on purpose because the repo is a course:</p>
+<ul>
+<li><strong>256 dimensions instead of 512.</strong> Halving the stored vectors shrank the index from 577 MB to 352 MB. On the graded set, 512 scores 68.0% / 93.3% / 0.817 against 256's 49.3% / 80.0% / 0.741, and 5 of 50 right jobs fell out of the top 10. Whether 256 loses overall waits on 28 more grades. <a href="https://github.com/RubenSousaDinis/jobs-rag/pull/191">PR 6d</a></li>
+<li><strong>Ranking old ads lower.</strong> Demoting ads older than 180 days dropped MRR from 0.904 to 0.844, because every answer that moved down was an old right answer. It's held, not merged. <a href="https://github.com/RubenSousaDinis/jobs-rag/pull/171">PR 5q</a></li>
+<li><strong>Query parsing.</strong> The query → filters prompt gets 269 or 270 of 270 fields right, depending on the run. Run-to-run noise was as big as the one change I adopted, which is worth knowing before you trust a one-field win.</li>
+<li><strong>Reranking and contextual retrieval</strong> didn't win in my previous project, so they're out of scope here.</li>
+</ul>
+<p>What I can't claim yet: the quality of the match answers isn't measured, only retrieval is. And you can rerun the synthetic numbers, but not the real-ads ones, because the snapshot holds real ads that I can't commit.</p>
+<h2 id="what-it-costs">What it costs</h2>
+<ul>
+<li><strong>Claude Code</strong> runs on my subscription. The app's own model calls come out of included API credits, capped at $40 a month. A query parse costs about $0.0004.</li>
+<li><strong>Voyage</strong> free tokens: 200M for <code>voyage-4</code>. Embedding the whole corpus took 48.5M tokens over about 27 hours. The running total is about 64M. I added a card on 16 December because without one the rate limit (about 8,000 tokens a minute) would have finished the embed on the 21st. With it, it ran at about 60,000 a minute and finished on the 17th. Usage past 200M would now be billed, so the agents stop and ask me before 150M.</li>
+<li><strong>Hosting</strong>: Vercel Hobby, Neon Free for the app's small database, GitHub Actions free minutes, and hardware I already own.</li>
+</ul>
+<h2 id="fork-it-and-build-your-own">Fork it and build your own</h2>
+<p>You need Node 22.11 or newer, pnpm 9 and Docker. The repo's <code>docker-compose.yml</code> starts Postgres with pgvector on port 55432, so it won't collide with one you already run.</p>
+<p><strong>1. Run it with no keys.</strong> This loads the synthetic corpus and scores the search against its gold set, for $0:</p>
+<pre><code class="language-sh">pnpm install
+docker compose up -d db
+pnpm dev:setup                 # migrate, load the fixture corpus, build word statistics
+pnpm eval --corpus fixture     # recall@10, hit@10, MRR; --save appends a row
+pnpm dev                       # http://localhost:3000
+</code></pre>
+<p>With no keys you get text search only. The fixture vectors aren't committed yet, so vector and hybrid search need a Voyage key.</p>
+<p><strong>2. Add keys.</strong> Copy <code>.env.example</code> to <code>.env.local</code> and set <code>VOYAGE_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and <code>IP_HASH_SECRET</code> (<code>openssl rand -hex 32</code>; without it the model-backed endpoints refuse every request). <code>pnpm dev</code> reads <code>.env.local</code>. The batch scripts below don't, so export the variables in your shell first, and set <code>VOYAGE_TOKEN_CEILING</code> too: it's the most tokens all runs against this database may spend, so a typo can't burn your free tier.</p>
+<p><strong>3. Crawl some boards and embed them.</strong></p>
+<pre><code class="language-sh">pnpm tenants:sync              # fill the companies table with Ashby board slugs
+pnpm crawl --limit 20 --no-embed
+pnpm embed --dry-run           # what it would send and the estimated tokens, no call
+pnpm embed --max-tokens 2000000
+</code></pre>
+<p>A real embed refuses to run without <code>--max-tokens</code>. There's no default budget on purpose.</p>
+<p>For scale: the full corpus averaged about 128 tokens a chunk and 8 chunks a job. A 200-board pilot came to 4,191 jobs and about 4.3M tokens, roughly 2% of Voyage's free tier.</p>
+<p><strong>4. Point it at your own companies.</strong> <code>pnpm tenants:sync</code> reads an open list of Ashby tenants plus any slugs you add to <code>seeds/ashby-extra.txt</code>, one per line (the <code>{slug}</code> in Ashby's public job board URL). Be aware that <code>pnpm crawl --limit N</code> picks N boards from the whole table in a fixed order, not the ones you added. To crawl only yours today, skip <code>tenants:sync</code> and insert your slugs into the <code>companies</code> table yourself.</p>
+<p><strong>5. Split it like production.</strong> Locally the app searches the database in its own process. To put the database and search service on another machine, run <code>pnpm service</code> next to the database and point the app at it with <code>SEARCH_SERVICE_URL</code> and a shared <code>SEARCH_SERVICE_SECRET</code>. <code>deploy/README.md</code> is the checklist for both sides.</p>
+<p>To measure your own corpus you need your own graded questions. The real-ads eval (<code>pnpm eval:snapshot</code>, <code>pnpm eval:pool</code>) is built around a frozen snapshot you grade by hand, and lesson 06b explains the method.</p>
+<p><strong>And the agents.</strong> The setup that wrote all this is in the repo too. <code>CLAUDE.md</code> is the handbook every agent reads first: roles, how work moves through GitHub labels, the PR format and the hard rules. <code>docs/company/factory-log.md</code> records every PR's review rounds and spend, which is the closest thing to a manual. To run the same team on your own idea:</p>
+<pre><code class="language-bash">claude plugin marketplace add mattpocock/skills
+claude plugin install mattpocock-skills@mattpocock
+
+claude plugin marketplace add RubenSousaDinis/software-factory
+claude plugin install software-factory@software-factory
+</code></pre>
+<p>Then run <code>/factory-init</code> in your repo and start with <code>claude --agent software-factory:cpo</code>.</p>
+<h2 id="whats-left-before-15-january">What's left before 15 January</h2>
+<p>The crawl has to run green three days in a row, so the corpus is fresh every morning. I owe 28 more grades to settle 256 against 512. The CPO still has to walk search, the CV match and PDF upload on the deployed app, at phone and desktop widths, light and dark. Then the app and the repo go public together, with the first seven lessons final.</p>
+<p>If you fork it, I want to know where the steps above broke for you. That's the one thing the agents can't test.</p>0:{"rsc":["$","$1","c",{"children":[[["$","nav",null,{"className":"nav","children":["$","div",null,{"className":"nav-inner","children":[["$","a",null,{"href":"/","className":"nav-name","children":"Rúben Dinis"}],["$","div",null,{"className":"nav-links","children":[["$","a","/#description",{"href":"/#description","children":"description"}],["$","a","/#history",{"href":"/#history","children":"history"}],["$","a","/#projects",{"href":"/#projects","children":"projects"}],["$","a","/blog/",{"href":"/blog/","children":"writing"}],["$","a","/#activity",{"href":"/#activity","children":"activity"}],["$","a","/#see-also",{"href":"/#see-also","children":"see also"}]]}],["$","a",null,{"href":"mailto:ruben.sousa.dinis@gmail.com","className":"nav-email","children":"email →"}]]}]}],["$","main",null,{"id":"top","className":"page","children":[["$","div",null,{"className":"masthead","children":[["$","span",null,{"children":"Rúben Sousa Dinis"}],["$","span",null,{"children":"Writing"}],["$","span",null,{"children":["Lisbon, ",2026]}]]}],["$","div",null,{"className":"double-rule"}],["$","article",null,{"className":"post","children":[["$","header",null,{"className":"post-head","children":[["$","p",null,{"className":"prompt","children":["$","a",null,{"href":"/blog/","children":"← writing"}]}],["$","h1",null,{"className":"post-title","children":"Search every Ashby job by meaning: how it's built, and how to build your own"}],["$","p",null,{"className":"post-meta","children":[["$","time",null,{"dateTime":"2026-12-21","children":"21 Dec 2026"}]," · ",12," min read",""]}]]}],["$","div",null,{"className":"post-body","dangerouslySetInnerHTML":{"__html":"$2"}}],"$L3"]}],"$L4","$L5"]}]],null,"$L6"]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"QoRXajEpuRXPH7C49pXeL"}
+3:["$","footer",null,{"className":"post-foot","children":[["$","a",null,{"href":"/blog/","children":"← All writing"}],["$","a",null,{"href":"/blog/feed.xml","children":"RSS"}]]}]
+4:["$","div",null,{"className":"double-rule"}]
+5:["$","div",null,{"role":"contentinfo","className":"colophon","children":[["$","span",null,{"children":"Hand-built in Lisbon"}],["$","span",null,{"children":"rubensousadinis.github.io"}]]}]
+6:["$","$L7",null,{"children":["$","$8",null,{"name":"Next.MetadataOutlet","children":"$@9"}]}]
+9:null
