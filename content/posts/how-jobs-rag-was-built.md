@@ -1,6 +1,6 @@
 ---
 title: "Search every Ashby job by meaning: how it's built, and how to build your own"
-description: "Nine days, 151 merged pull requests, all written by Claude agents. The architecture of jobs-rag, the four pieces worth stealing, what lost in the eval, and how to fork it."
+description: "Nine days, 151 merged pull requests, all written by Claude agents. RAG explained through a real app: chunks, embeddings, hybrid search, cited answers, evals, what lost, and how to fork it."
 date: 2026-12-21
 unlisted: true
 ---
@@ -9,7 +9,19 @@ unlisted: true
 
 jobs-rag is a search engine over open jobs at companies that hire through Ashby. You describe a job in plain words, or paste your CV, and every match comes back with its reasons quoted from the ad. I didn't write the code. In nine days the agents merged 151 pull requests, and it launches on 15 January.
 
-Below: what it does, how it's put together, four pieces of code I think are worth stealing, the numbers that lost, and how to fork it and point it at your own companies.
+Below: what it does, how it's put together, four pieces of code I think are worth stealing, the numbers that lost, and how to fork it and point it at your own companies. I've written it for a developer who knows web apps but hasn't built a RAG system, so each idea gets a short plain explanation before the code.
+
+## What you'll learn
+
+- [What RAG actually is](#what-rag-means-here), and why the model only sees a few passages, never the whole corpus
+- [Why job ads are cut into chunks, and what an embedding is](#chunks-and-embeddings): text as a list of numbers where "close" means "similar meaning"
+- [How a small model turns a sentence into search filters](#filters-a-model-writes-and-code-checks) without being trusted, and why that step is allowed to fail
+- [Why keyword search and vector search each miss things, and how to fuse them](#1-hybrid-search-fuse-by-rank-not-by-score) with reciprocal rank fusion, in 15 lines
+- [How to make a model cite one sentence of its source](#2-a-cv-match-that-cites-a-sentence-not-a-page), and treat its answer as untrusted
+- [How to measure search with a gold set](#3-an-eval-with-three-numbers-and-rows-nobody-edits): recall, hit rate and MRR, and what each one hides
+- [Why a timeout belongs around a whole step](#4-put-the-timeout-around-the-step-not-the-call), not around the one network call inside it
+- [What lost in the eval](#the-numbers-including-what-lost), from halving the vectors to ranking old ads lower, and why I kept the losses
+- [How to fork it](#fork-it-and-build-your-own) and run it on your own companies, starting with no API keys
 
 ## What it does
 
@@ -58,6 +70,29 @@ Next.js on Vercel ── Haiku: query → filters, CV → search profile
 
 After the first full crawl: **57,536 jobs and 486,137 chunks**, all embedded, 2.5 GB on disk.
 
+If those boxes mean nothing to you yet, the next three parts walk down the diagram.
+
+### What RAG means here
+
+RAG stands for retrieval-augmented generation. The idea is simple: a language model doesn't know which jobs are open today, and you can't paste 57,536 ads into a prompt. So you **retrieve** first, with an ordinary search that returns a handful of relevant passages, and then hand only those passages to the model and ask it to answer from them.
+
+The two halves are worth separating in your head, because they fail differently. If retrieval misses the right job, no model can recover it: the answer is built from what it was given. If retrieval finds it and the model misreads it, that's a generation problem. In jobs-rag the search page is pure retrieval: a model may read your query, but none writes the results. Only the CV match adds a generation step on top.
+
+### Chunks and embeddings
+
+An **embedding** is a list of numbers that stands for a piece of text. A model like Voyage's `voyage-4` is trained so that texts with similar meaning get lists that point in similar directions. Think of it as coordinates on a map with 512 axes instead of two: "build our payments API in Go" lands near "backend engineer, fintech", and far from "lead our brand campaigns". Search then means: embed the query, and find the stored vectors closest to it. "Closest" is measured as cosine distance, the angle between two vectors.
+
+One vector for a whole ad doesn't work well. An ad covers the stack, the city, the salary and the holidays, and a single vector averages all of that into a blur. So each ad is cut into **chunks**, pieces that are each about one thing, and each chunk gets its own vector. The rules here: at most 1,500 characters, never cross a heading, and repeat a short last paragraph at the start of the next chunk so a fact on the boundary is whole somewhere. Each chunk is embedded with its heading path (`Company — Title › Section`), because a bullet like "- TDD or BDD" means nothing on its own. And every job gets one extra chunk the site writes itself, stating title, company, location, workplace and salary as plain sentences.
+
+Vectors take space. Voyage trains its embeddings so that the first part of one is itself a usable embedding, which is why jobs-rag asks for 512 numbers and stores only the first 256. That halves the size. What it cost in quality is in [the numbers](#the-numbers-including-what-lost).
+
+### Filters a model writes and code checks
+
+Most job searches carry hard constraints: remote, in the EU, senior, over some salary. A vector can't enforce "over €120k"; a `WHERE` clause can. So a small, fast model (Haiku) reads the sentence and fills a fixed form: workplace, region, seniority, function, salary floor, how recent. The search then runs with those filters, and you see them as chips you can edit.
+
+Two rules make that safe on a public page. The model's answer is **untrusted input**: it's held to a JSON schema, then checked again by our own code against the same closed lists every visitor's request goes through, and a value the lists don't know is dropped. And the step is **allowed to fail**: a refusal, a slow answer, broken JSON or a spent budget all fall back to "no filters, search the words as typed". Search never breaks because the model did. The prompt is scored against 30 invented sentences with the filters they should produce, written before the first call.
+PRs [9a](https://github.com/RubenSousaDinis/jobs-rag/pull/29) and [9b](https://github.com/RubenSousaDinis/jobs-rag/pull/55) · lesson 10
+
 Everything has to be free, and that decided the shape. Neon's free tier is 1 GB and the corpus is 2.5 GB, so the database runs on hardware I already own, behind a search service. The app on Vercel only talks to that service. Nobody signs in, so there are rate limits per address and for the whole site, and every model call goes through a ledger with hard caps: **$2 a day, $40 a month**.
 
 ## Four pieces worth stealing
@@ -66,7 +101,9 @@ Each one is a short excerpt from `main`, with the PR that built it and its lesso
 
 ### 1. Hybrid search: fuse by rank, not by score
 
-Vector search gives you cosine distances, where lower is better. Postgres full-text search gives you `ts_rank_cd` scores, where higher is better and there's no ceiling. You can't add those two numbers, so don't. Use only each chunk's rank in each list: its score is the sum of 1 / (60 + rank) over the lists it appears in.
+There are two ways to search text, and each misses what the other finds. **Keyword search** (Postgres full-text search here) matches the words you typed. It's great at exact terms like "Ruby" or "Kubernetes", and blind to a synonym: "server-side" won't find "backend". **Vector search** matches meaning, so it handles the synonym, but a rare exact word can get lost in the general meaning of the sentence. **Hybrid search** runs both and merges the results.
+
+The merging is the hard part. Vector search gives you cosine distances, where lower is better. Postgres full-text search gives you `ts_rank_cd` scores, where higher is better and there's no ceiling. You can't add those two numbers, so don't. Use only each chunk's rank in each list: its score is the sum of 1 / (60 + rank) over the lists it appears in.
 
 ```ts
 // src/lib/rag/fuse.ts
@@ -90,12 +127,14 @@ export function rrf<T extends { id: number | string }>(lists: readonly (readonly
 
 A chunk ranked 3rd by both searches beats one ranked 1st by one search and missing from the other. Two different kinds of search agreeing is worth more than one strong opinion.
 
-The less obvious part: both sides take 200 chunks before fusing. You retrieve chunks but you show jobs, so the fused chunks are grouped by job (best chunk wins) and only then cut to 20 cards. Cut early and one long ad eats all your slots. The same function fuses the three searches behind a CV match. A third list was added later for rare words: "backend engineer ruby remote" used to return no Ruby job, because "ruby" was drowned out by the common words around it.
+The less obvious part: both sides take 200 chunks before fusing. You retrieve chunks but you show jobs, so the fused chunks are grouped by job (best chunk wins) and only then cut to 20 cards. Cut early and one long ad eats all your slots. The same function fuses the three searches behind a CV match. A third list was added later for rare words: "backend engineer ruby remote" used to return no Ruby job, because "ruby" was drowned out by the common words around it. The fix is an old one from search engines, inverse document frequency: a word counts for more the fewer passages contain it. "ruby" is in 0.15% of passages and "remote" in 8.2%, so "ruby" now weighs 6.5 against 2.5. On the pilot corpus the same query went from 0 Ruby jobs in its top 20 to 5.
 [PR 5](https://github.com/RubenSousaDinis/jobs-rag/pull/17) · lessons 05 and 06
 
 ### 2. A CV match that cites a sentence, not a page
 
-The match sends Opus one `search_result` block per job, with citations turned on, and the CV after them. Block 0 is a facts line the site writes (title, company, location, pay). Every block after that is one sentence of the employer's ad. So when the model cites, it can only cite a sentence, and the page highlights exactly that sentence.
+A model that answers from retrieved text can still make things up. A **citation** is the defence: the model has to point at the exact passage that supports each claim, and the page shows you that passage. If a reason says "you've led a team of five; the ad asks for people leadership", you can tap the second half and see it in the ad. A claim with no citation, or a citation that doesn't say what the claim says, is something you can check, instead of something you have to trust.
+
+The size of what gets cited matters. Cite a whole page and the reader has to hunt for the sentence that backs the claim. So the match sends Opus one `search_result` block per job, with citations turned on, and the CV after them. Block 0 is a facts line the site writes (title, company, location, pay). Every block after that is one sentence of the employer's ad. So when the model cites, it can only cite a sentence, and the page highlights exactly that sentence.
 
 ```ts
 // src/lib/llm/match/answer-request.ts
@@ -118,7 +157,9 @@ Moving from passage citations to sentence citations cut the median cited text fr
 
 ### 3. An eval with three numbers and rows nobody edits
 
-Every retrieval change is scored by `pnpm eval` against a gold set: each query lists the job ids that are right answers. Scoring is a pure function of the ranked cards:
+You can't improve search by looking at a few results and feeling good about them. An **eval** is a repeatable test for quality: a fixed list of questions, and for each one the answers a person decided are right. That list is the **gold set**, and each right answer is a gold label. Change the search, run the same questions, and compare the numbers. If a change makes one query look better and five others quietly worse, the eval sees it and your eyes don't.
+
+Every retrieval change here is scored by `pnpm eval` against a gold set: each query lists the job ids that are right answers. Scoring is a pure function of the ranked cards:
 
 ```ts
 // eval/score.ts, scoreQuery
@@ -135,12 +176,12 @@ Every retrieval change is scored by `pnpm eval` against a gold set: each query l
 
 Three numbers, because each one hides something the others show. Recall@10 is the share of all right answers in the top 10. Hit@10 is the share of queries with at least one, which is forgiving. MRR rewards a right answer at rank 1 over rank 5. A query with no answers throws instead of scoring 0, because a 0 reads like the search failed when it's the gold file that's wrong.
 
-Every saved run is a row in `docs/eval-results.md` and on a public `/eval` page, and rows are never edited.
+Every saved run is a row in `docs/eval-results.md` and on a public `/eval` page, and rows are never edited. A number you can quietly rerun until it looks good isn't a measurement.
 [PR 6a](https://github.com/RubenSousaDinis/jobs-rag/pull/25) · lesson 07
 
 ### 4. Put the timeout around the step, not the call
 
-A timeout on the Voyage request isn't a timeout on the step that contains it. Embedding a query also reads and writes a cache row in Postgres, and either can wait on a lock. So the search puts one deadline around the whole step, combined with the caller's abort:
+This one isn't about RAG, but every RAG app has it: a search is a chain of slow steps (embed the query, check a cache, run three searches, fuse), and any of them can hang. A timeout on the Voyage request isn't a timeout on the step that contains it. Embedding a query also reads and writes a cache row in Postgres, and either can wait on a lock. So the search puts one deadline around the whole step, combined with the caller's abort:
 
 ```ts
 // src/lib/rag/search.ts
@@ -172,11 +213,11 @@ The cache read is cancelled in Postgres, not just abandoned, so it doesn't hold 
 
 **On a synthetic corpus** (199 jobs at 20 invented companies, 30 queries, no keys needed): recall@10 96.5%, MRR 0.904. That looks better than reality, because the corpus is ours and clean.
 
-**On real ads**, I froze 179 boards (4,190 jobs) and graded the cards myself: 71 grades so far. The first real row: **the right job in the top 5 for 49.3% of answers, at least one right job in the top 5 for 80% of questions, MRR 0.741.** The 49.3% is a floor: 22 of the 71 cards aren't graded yet, and if they were all right it would be 78.7%.
+**On real ads** the problem is that jobs close every day, so a list of right answers pointing at the live corpus rots. The fix is to freeze a copy that never changes, and label it by **pooling**: run every ranking you want to compare, take each one's top 10, and grade only that union, because nobody can read 4,190 ads per question. I froze 179 boards (4,190 jobs) and graded the cards myself: 71 grades so far. The first real row: **the right job in the top 5 for 49.3% of answers, at least one right job in the top 5 for 80% of questions, MRR 0.741.** The 49.3% is a floor: 22 of the 71 cards aren't graded yet, and if they were all right it would be 78.7%.
 
 **Speed**, on the full corpus: a plain search takes 327 ms at the median and 688 ms at p95. A CV match takes 11 to 21 seconds and costs $0.05 to $0.09.
 
-What lost, kept on purpose because the repo is a course:
+Several changes lost. That's normal, and it's the most useful part of the eval: an idea that sounds right ("newer ads are better", "smaller vectors are free") gets a number, and the number decides. The losses stay in the repo, with their rows, because a course that only shows what worked teaches you to skip the measurement. What lost:
 
 - **256 dimensions instead of 512.** Halving the stored vectors shrank the index from 577 MB to 352 MB. On the graded set, 512 scores 68.0% / 93.3% / 0.817 against 256's 49.3% / 80.0% / 0.741, and 5 of 50 right jobs fell out of the top 10. Whether 256 loses overall waits on 28 more grades. [PR 6d](https://github.com/RubenSousaDinis/jobs-rag/pull/191)
 - **Ranking old ads lower.** Demoting ads older than 180 days dropped MRR from 0.904 to 0.844, because every answer that moved down was an old right answer. It's held, not merged. [PR 5q](https://github.com/RubenSousaDinis/jobs-rag/pull/171)
