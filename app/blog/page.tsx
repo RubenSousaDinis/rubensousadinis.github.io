@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Frame } from "@/components/frame";
 import { Section } from "@/components/section-mark";
 import { PostList } from "@/components/writing";
-import { getAllPosts } from "@/lib/posts";
+import { getListedPosts } from "@/lib/posts";
 
 export const metadata: Metadata = {
   title: "Writing — Rúben Sousa Dinis",
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default function BlogIndex() {
-  const posts = getAllPosts();
+  const posts = getListedPosts();
   return (
     <Frame section="Writing">
       <Section label="WRITING" className="hero blog-hero">

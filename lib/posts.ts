@@ -18,6 +18,8 @@ export interface PostMeta {
   /** ISO date, YYYY-MM-DD. */
   date: string;
   draft: boolean;
+  /** Built at its URL but kept off the index, the home page and the feed, and not indexed. */
+  unlisted: boolean;
   readingMinutes: number;
 }
 
@@ -47,6 +49,7 @@ export function parsePost(slug: string, source: string): { meta: PostMeta; body:
       description: String(data.description),
       date,
       draft: data.draft === true,
+      unlisted: data.unlisted === true,
       readingMinutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)),
     },
     body: content,
@@ -76,6 +79,11 @@ export function getAllPosts(): PostMeta[] {
       return parsePost(slug, readSource(slug)).meta;
     });
   return sortAndFilter(metas, includeDrafts);
+}
+
+/** What readers can find: the index, the home page and the feed. Unlisted posts are left out. */
+export function getListedPosts(): PostMeta[] {
+  return getAllPosts().filter((p) => !p.unlisted);
 }
 
 export async function renderMarkdown(markdown: string): Promise<string> {

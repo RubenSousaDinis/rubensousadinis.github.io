@@ -9,6 +9,12 @@ describe("parsePost", () => {
     expect(meta).toMatchObject({ slug: "a", title: "A", date: "2026-12-15", draft: false });
   });
 
+  it("reads unlisted, false unless set to true", () => {
+    const src = (extra: string) => `---\ntitle: T\ndescription: D\ndate: 2026-12-21\n${extra}---\nbody`;
+    expect(parsePost("a", src("unlisted: true\n")).meta.unlisted).toBe(true);
+    expect(parsePost("a", src("")).meta.unlisted).toBe(false);
+  });
+
   it("fails loudly when a required field is missing", () => {
     expect(() => parsePost("a", post("title: A\ndate: 2026-12-15"))).toThrow(/description/);
   });
@@ -28,7 +34,7 @@ describe("parsePost", () => {
 
 describe("sortAndFilter", () => {
   const meta = (slug: string, date: string, draft = false): PostMeta => ({
-    slug, title: slug, description: "", date, draft, readingMinutes: 1,
+    slug, title: slug, description: "", date, draft, unlisted: false, readingMinutes: 1,
   });
   const posts = [meta("old", "2026-01-01"), meta("draft", "2026-12-31", true), meta("new", "2026-12-15")];
 

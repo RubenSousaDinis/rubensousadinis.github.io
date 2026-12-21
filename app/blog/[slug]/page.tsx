@@ -18,6 +18,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   return {
     title: `${post.title} — Rúben Sousa Dinis`,
     description: post.description,
+    // Unlisted: reachable by its link only, so keep it out of search results too.
+    ...(post.unlisted ? { robots: { index: false, follow: false } } : {}),
     alternates: { types: { "application/rss+xml": "/blog/feed.xml" } },
     openGraph: {
       type: "article",

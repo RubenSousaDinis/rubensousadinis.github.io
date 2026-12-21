@@ -7,12 +7,12 @@ import { Projects } from "@/components/projects";
 import { Section } from "@/components/section-mark";
 import { History } from "@/components/timeline";
 import { PostList } from "@/components/writing";
-import { getAllPosts } from "@/lib/posts";
+import { getListedPosts } from "@/lib/posts";
 
 const LATEST = 3;
 
 export default function Page() {
-  const posts = getAllPosts();
+  const posts = getListedPosts();
   return (
     <Frame section="Software Engineer">
       <Hero />

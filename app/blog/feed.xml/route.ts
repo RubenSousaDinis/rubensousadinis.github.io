@@ -1,4 +1,4 @@
-import { getAllPosts } from "@/lib/posts";
+import { getListedPosts } from "@/lib/posts";
 
 export const dynamic = "force-static";
 
@@ -8,7 +8,7 @@ const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function GET() {
-  const items = getAllPosts()
+  const items = getListedPosts()
     .map((p) => {
       const url = `${SITE}/blog/${p.slug}/`;
       return `    <item>
