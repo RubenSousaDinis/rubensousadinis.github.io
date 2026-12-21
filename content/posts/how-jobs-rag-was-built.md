@@ -33,7 +33,7 @@ Two things.
 
 No chat, no accounts, no alerts. If the results are wrong, you edit the chips.
 
-I'm building it for three reasons. I wanted a RAG product that is live, measured and public (my last one had 583 chunks and one user). I'm reapplying to Ashby from 26 January and wanted to show them something real built on their public API. And the repo is a course: every PR ships a lesson on the RAG concept it built, and there are more than 40 so far.
+I'm building it mainly to learn, and so others can learn from it too. I wanted a RAG product that is live, measured and public (my last one had 583 chunks and one user), and useful to anyone looking for a job, not just me. And the repo is a course: every PR ships a lesson on the RAG concept it built, and there are more than 40 so far.
 
 ## Who built it
 
