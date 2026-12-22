@@ -6,6 +6,13 @@
     <description>Notes on building software, mostly with AI agents.</description>
     <language>en</language>
     <item>
+      <title>Search every Ashby job by meaning: how it's built, and how to build your own</title>
+      <link>https://rubensousadinis.github.io/blog/how-jobs-rag-was-built/</link>
+      <guid>https://rubensousadinis.github.io/blog/how-jobs-rag-was-built/</guid>
+      <pubDate>Tue, 22 Dec 2026 00:00:00 GMT</pubDate>
+      <description>Nine days, 151 merged pull requests, all written by Claude agents. RAG explained through a real app: chunks, embeddings, hybrid search, cited answers, evals, what lost, and how to fork it.</description>
+    </item>
+    <item>
       <title>A software company with one human in it</title>
       <link>https://rubensousadinis.github.io/blog/software-factory/</link>
       <guid>https://rubensousadinis.github.io/blog/software-factory/</guid>
