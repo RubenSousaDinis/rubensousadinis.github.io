@@ -1,8 +1,7 @@
 ---
 title: "Search every Ashby job by meaning: how it's built, and how to build your own"
 description: "Nine days, 151 merged pull requests, all written by Claude agents. RAG explained through a real app: chunks, embeddings, hybrid search, cited answers, evals, what lost, and how to fork it."
-date: 2026-12-21
-unlisted: true
+date: 2026-12-22
 ---
 
 [Last week](/blog/software-factory) I wrote about the company: seven Claude Code agents with me as the CEO. This post is about what it built.
