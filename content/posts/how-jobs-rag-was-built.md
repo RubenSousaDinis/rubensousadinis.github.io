@@ -93,7 +93,7 @@ Vectors take space. Voyage trains its embeddings so that the first part of one i
 Most job searches carry hard constraints: remote, in the EU, senior, over some salary. A vector can't enforce "over €120k"; a `WHERE` clause can. So a small, fast model (Haiku) reads the sentence and fills a fixed form: workplace, region, seniority, function, salary floor, how recent. The search then runs with those filters, and you see them as chips you can edit.
 
 Two rules make that safe on a public page. The model's answer is **untrusted input**: it's held to a JSON schema, then checked again by our own code against the same closed lists every visitor's request goes through, and a value the lists don't know is dropped. And the step is **allowed to fail**: a refusal, a slow answer, broken JSON or a spent budget all fall back to "no filters, search the words as typed". Search never breaks because the model did. The prompt is scored against 30 invented sentences with the filters they should produce, written before the first call.
-PRs [9a](https://github.com/RubenSousaDinis/jobs-rag/pull/29) and [9b](https://github.com/RubenSousaDinis/jobs-rag/pull/55) · lesson 10
+PRs [9a](https://github.com/RubenSousaDinis/jobs-rag/commit/f58b97d348fb) and [9b](https://github.com/RubenSousaDinis/jobs-rag/commit/710c67c52c9f) · lesson 10
 
 Everything has to be free, and that decided the shape. Neon's free tier is 1 GB and the corpus is 2.5 GB, so the database runs on hardware I already own, behind a search service. The app on Vercel only talks to that service. Nobody signs in, so there are rate limits per address and for the whole site, and every model call goes through a ledger with hard caps: **$2 a day, $40 a month**.
 
@@ -130,7 +130,7 @@ export function rrf<T extends { id: number | string }>(lists: readonly (readonly
 A chunk ranked 3rd by both searches beats one ranked 1st by one search and missing from the other. Two different kinds of search agreeing is worth more than one strong opinion.
 
 The less obvious part: both sides take 200 chunks before fusing. You retrieve chunks but you show jobs, so the fused chunks are grouped by job (best chunk wins) and only then cut to 20 cards. Cut early and one long ad eats all your slots. The same function fuses the three searches behind a CV match. A third list was added later for rare words: "backend engineer ruby remote" used to return no Ruby job, because "ruby" was drowned out by the common words around it. The fix is an old one from search engines, inverse document frequency: a word counts for more the fewer passages contain it. "ruby" is in 0.15% of passages and "remote" in 8.2%, so "ruby" now weighs 6.5 against 2.5. On the pilot corpus the same query went from 0 Ruby jobs in its top 20 to 5.
-[PR 5](https://github.com/RubenSousaDinis/jobs-rag/pull/17) · lessons 05 and 06
+[PR 5](https://github.com/RubenSousaDinis/jobs-rag/commit/a5fc00056f77) · lessons 05 and 06
 
 ### 2. A CV match that cites a sentence, not a page
 
@@ -155,7 +155,7 @@ export function searchResultFor(job: MatchJob): SearchResultBlock {
 Each reason is written as "CV: one fact from the CV. Job: the requirement it meets", with the ad cited after "Job:". The parser treats the whole answer as untrusted. A section for a job that wasn't sent is dropped. A citation whose index or source doesn't match is dropped. A citation of block 0 is labelled as the site's words, never the employer's.
 
 Moving from passage citations to sentence citations cut the median cited text from 673–927 characters to 109–151, on five synthetic CVs, at about $0.07 a match.
-[PR 10a](https://github.com/RubenSousaDinis/jobs-rag/pull/38), [PR 10h](https://github.com/RubenSousaDinis/jobs-rag/pull/78) · lessons 10h and 11
+[PR 10a](https://github.com/RubenSousaDinis/jobs-rag/commit/584ac2ef02a1), [PR 10h](https://github.com/RubenSousaDinis/jobs-rag/commit/5b77c9145392) · lessons 10h and 11
 
 ### 3. An eval with three numbers and rows nobody edits
 
@@ -179,7 +179,7 @@ Every retrieval change here is scored by `pnpm eval` against a gold set: each qu
 Three numbers, because each one hides something the others show. Recall@10 is the share of all right answers in the top 10. Hit@10 is the share of queries with at least one, which is forgiving. MRR rewards a right answer at rank 1 over rank 5. A query with no answers throws instead of scoring 0, because a 0 reads like the search failed when it's the gold file that's wrong.
 
 Every saved run is a row in `docs/eval-results.md` and on a public `/eval` page, and rows are never edited. A number you can quietly rerun until it looks good isn't a measurement.
-[PR 6a](https://github.com/RubenSousaDinis/jobs-rag/pull/25) · lesson 07
+[PR 6a](https://github.com/RubenSousaDinis/jobs-rag/commit/cc863e5abbfc) · lesson 07
 
 ### 4. Put the timeout around the step, not the call
 
@@ -209,7 +209,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
 ```
 
 The cache read is cancelled in Postgres, not just abandoned, so it doesn't hold a connection the rest of the search needs. The write only gets waited on while there's time left, because a late write costs one future cache miss and nothing else. It merged on the first round, and five break-its each turned one to four tests red.
-[PR 5s](https://github.com/RubenSousaDinis/jobs-rag/pull/186) · lesson 5s
+[PR 5s](https://github.com/RubenSousaDinis/jobs-rag/commit/ee011457a7ba) · lesson 5s
 
 ## The numbers, including what lost
 
@@ -221,8 +221,8 @@ The cache read is cancelled in Postgres, not just abandoned, so it doesn't hold 
 
 Several changes lost. That's normal, and it's the most useful part of the eval: an idea that sounds right ("newer ads are better", "smaller vectors are free") gets a number, and the number decides. The losses stay in the repo, with their rows, because a course that only shows what worked teaches you to skip the measurement. What lost:
 
-- **256 dimensions instead of 512.** Halving the stored vectors shrank the index from 577 MB to 352 MB. On the graded set, 512 scores 68.0% / 93.3% / 0.817 against 256's 49.3% / 80.0% / 0.741, and 5 of 50 right jobs fell out of the top 10. Whether 256 loses overall waits on 28 more grades. [PR 6d](https://github.com/RubenSousaDinis/jobs-rag/pull/191)
-- **Ranking old ads lower.** Demoting ads older than 180 days dropped MRR from 0.904 to 0.844, because every answer that moved down was an old right answer. It's held, not merged. [PR 5q](https://github.com/RubenSousaDinis/jobs-rag/pull/171)
+- **256 dimensions instead of 512.** Halving the stored vectors shrank the index from 577 MB to 352 MB. On the graded set, 512 scores 68.0% / 93.3% / 0.817 against 256's 49.3% / 80.0% / 0.741, and 5 of 50 right jobs fell out of the top 10. Whether 256 loses overall waits on 28 more grades. [PR 6d](https://github.com/RubenSousaDinis/jobs-rag/commit/5922aa20728e)
+- **Ranking old ads lower.** Demoting ads older than 180 days dropped MRR from 0.904 to 0.844, because every answer that moved down was an old right answer. It's held, not merged.
 - **Query parsing.** The query → filters prompt gets 269 or 270 of 270 fields right, depending on the run. Run-to-run noise was as big as the one change I adopted, which is worth knowing before you trust a one-field win.
 - **Reranking and contextual retrieval** didn't win in my previous project, so they're out of scope here.
 
