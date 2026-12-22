@@ -9,6 +9,8 @@ unlisted: true
 
 jobs-rag is a search engine over open jobs at companies that hire through Ashby. You describe a job in plain words, or paste your CV, and every match comes back with its reasons quoted from the ad. I didn't write the code. In nine days the agents merged 151 pull requests, and it launches on 15 January.
 
+**Try it: [jobs-rag-search.vercel.app](https://jobs-rag-search.vercel.app)**
+
 Below: what it does, how it's put together, four pieces of code I think are worth stealing, the numbers that lost, and how to fork it and point it at your own companies. I've written it for a developer who knows web apps but hasn't built a RAG system, so each idea gets a short plain explanation before the code.
 
 ## What you'll learn
@@ -286,3 +288,5 @@ Then run `/factory-init` in your repo and start with `claude --agent software-fa
 The crawl has to run green three days in a row, so the corpus is fresh every morning. I owe 28 more grades to settle 256 against 512. The CPO still has to walk search, the CV match and PDF upload on the deployed app, at phone and desktop widths, light and dark. Then the app and the repo go public together, with the first seven lessons final.
 
 If you fork it, I want to know where the steps above broke for you. That's the one thing the agents can't test.
+
+**[Try jobs-rag](https://jobs-rag-search.vercel.app)**, and tell me what it got wrong.
